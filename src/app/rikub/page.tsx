@@ -19,6 +19,11 @@ type RikubData = {
   [key: string]: any;
 };
 
+// Pengaturan tingkat zoom peta (ubah angka sesuai kebutuhan)
+const INITIAL_MAP_ZOOM = 5;
+const INSTITUTION_ZOOM_THRESHOLD = 8; // Zoom >= angka ini akan menampilkan marker detail per institusi
+const SEARCH_FOCUS_ZOOM = 10;         // Tingkat zoom saat hasil pencarian diarahkan ke institusi
+
 // Koordinat Presisi Provinsi
 const PROVINSI_COORDINATES: Record<string, { lat: number; lng: number }> = {
   "ACEH": { lat: 4.695135, lng: 96.749399 },
@@ -123,7 +128,15 @@ const normalizeProvName = (str: string) => {
   return str.toUpperCase().replace(/PROVINSI\s+/g, "").trim();
 };
 
-
+const getDeterministicOffset = (key: string) => {
+  let hash = 0;
+  for (let i = 0; i < key.length; i++) {
+    hash = (hash * 31 + key.charCodeAt(i)) | 0;
+  }
+  const latOffset = (((Math.abs(hash) % 1000) / 1000) - 0.5) * 0.08;
+  const lngOffset = (((Math.abs(hash >> 10) % 1000) / 1000) - 0.5) * 0.08;
+  return { latOffset, lngOffset };
+};
 
 export default function RikubPage() {
   const [data, setData] = useState<RikubData[]>([]);
@@ -135,7 +148,7 @@ export default function RikubPage() {
   const [filterTipe, setFilterTipe] = useState("Semua");
   const [filterProvinsi, setFilterProvinsi] = useState("Semua");
   const [searchQuery, setSearchQuery] = useState("");
-  
+
   // State Tab & Mode Chart
   const [activeTab, setActiveTab] = useState("ringkasan");
   const [chartFokusMode, setChartFokusMode] = useState<"dana" | "judul">("dana");
@@ -146,7 +159,8 @@ export default function RikubPage() {
   // Ref untuk Peta & Zoom Level Tracking
   const mapInstanceRef = useRef<any>(null);
   const markersLayerRef = useRef<any>(null);
-  const currentZoomRef = useRef<number>(5);
+  const currentZoomRef = useRef<number>(INITIAL_MAP_ZOOM);
+  const updateMarkersRef = useRef<() => void>(() => {});
 
   useEffect(() => {
     const fetchData = async () => {
@@ -177,7 +191,6 @@ export default function RikubPage() {
     return Array.from(new Set(items)).sort();
   }, [data]);
 
-
   const filteredData = useMemo(() => {
     return data.filter(row => {
       const rowTahun = String(row.tahun_pendanaan || "").trim();
@@ -191,7 +204,7 @@ export default function RikubPage() {
       const matchProvinsi = filterProvinsi === "Semua" || rowProvinsi === filterProvinsi.trim();
 
       const q = searchQuery.toLowerCase().trim();
-      const matchSearch = !q || 
+      const matchSearch = !q ||
         String(row.judul_proposal || "").toLowerCase().includes(q) ||
         String(row.nama || "").toLowerCase().includes(q) ||
         String(row.nama_institusi_ketua_konsorsium || "").toLowerCase().includes(q);
@@ -201,8 +214,8 @@ export default function RikubPage() {
   }, [data, filterTahun, filterBidang, filterTipe, filterProvinsi, searchQuery]);
 
   const filteredUniqueBidangCount = useMemo(() => {
-  const items = filteredData.map(item => String(item.bidang_fokus || "").trim()).filter(Boolean);
-  return new Set(items).size;
+    const items = filteredData.map(item => String(item.bidang_fokus || "").trim()).filter(Boolean);
+    return new Set(items).size;
   }, [filteredData]);
 
   const totalAnggaran = filteredData.reduce((sum, row) => sum + (Number(row.pendanaan) || 0), 0);
@@ -240,7 +253,7 @@ export default function RikubPage() {
       .slice(0, idx)
       .reduce((sum, [, v]) => sum + (v.judul / totalJudulInstitusi) * 100, 0);
     return `${pieColors[idx % pieColors.length]} ${previousPercentages}% ${previousPercentages + percentage}%`;
-  }).join(', ');
+  }).join(", ");
 
   const provinsiMap: Record<string, { dana: number; judul: number }> = {};
   filteredData.forEach(row => {
@@ -282,154 +295,46 @@ export default function RikubPage() {
     return Object.values(map);
   }, [filteredData]);
 
-// --- LOGIKA DETAIL INSTITUSI DENGAN KOORDINAT SPESIFIK KAMPUS ---
-const petaInstitusiData = useMemo(() => {
-  const map: Record<string, { namaInstitusi: string; provinsi: string; dana: number; judul: number; lat: number; lng: number; listJudul: string[] }> = {};
+  // --- LOGIKA DETAIL INSTITUSI DENGAN KOORDINAT SPESIFIK KAMPUS ---
+  const petaInstitusiData = useMemo(() => {
+    const map: Record<string, { namaInstitusi: string; provinsi: string; dana: number; judul: number; lat: number; lng: number; listJudul: string[] }> = {};
 
-  filteredData.forEach(row => {
-    const rawProv = String(row.provinsi_instansi_ketua_konsorsium || "").trim();
-    const normKey = normalizeProvName(rawProv);
-    const provCoords = PROVINSI_COORDINATES[normKey] || { lat: -2.5489, lng: 118.0149 };
-    const namaInst = String(row.nama_institusi_ketua_konsorsium || "Institusi Lainnya").trim();
-    const upperInstName = namaInst.toUpperCase();
+    filteredData.forEach(row => {
+      const rawProv = String(row.provinsi_instansi_ketua_konsorsium || "").trim();
+      const normKey = normalizeProvName(rawProv);
+      const provCoords = PROVINSI_COORDINATES[normKey] || { lat: -2.5489, lng: 118.0149 };
+      const namaInst = String(row.nama_institusi_ketua_konsorsium || "Institusi Lainnya").trim();
+      const upperInstName = namaInst.toUpperCase();
 
-    // Ambil koordinat spesifik kampus jika ada, jika tidak gunakan koordinat provinsi + jitter
-    const exactCoords = CAMPUS_COORDINATES[upperInstName];
-    const lat = exactCoords ? exactCoords.lat : provCoords.lat + (Math.random() - 0.5) * 0.08;
-    const lng = exactCoords ? exactCoords.lng : provCoords.lng + (Math.random() - 0.5) * 0.08;
+      const exactCoords = CAMPUS_COORDINATES[upperInstName];
+      const fallbackOffset = getDeterministicOffset(`${normKey}_${upperInstName}`);
+      const lat = exactCoords ? exactCoords.lat : provCoords.lat + fallbackOffset.latOffset;
+      const lng = exactCoords ? exactCoords.lng : provCoords.lng + fallbackOffset.lngOffset;
 
-    const instKey = `${normKey}_${namaInst}`;
-    if (!map[instKey]) {
-      map[instKey] = {
-        namaInstitusi: namaInst,
-        provinsi: rawProv,
-        dana: 0,
-        judul: 0,
-        lat: lat,
-        lng: lng,
-        listJudul: []
-      };
-    }
+      const instKey = `${normKey}_${namaInst}`;
+      if (!map[instKey]) {
+        map[instKey] = {
+          namaInstitusi: namaInst,
+          provinsi: rawProv,
+          dana: 0,
+          judul: 0,
+          lat,
+          lng,
+          listJudul: []
+        };
+      }
 
-    map[instKey].dana += (Number(row.pendanaan) || 0);
-    map[instKey].judul += 1;
-    if (row.judul_proposal) {
-      map[instKey].listJudul.push(row.judul_proposal);
-    }
-  });
+      map[instKey].dana += (Number(row.pendanaan) || 0);
+      map[instKey].judul += 1;
+      if (row.judul_proposal) {
+        map[instKey].listJudul.push(row.judul_proposal);
+      }
+    });
 
-  return Object.values(map);
-}, [filteredData]);
+    return Object.values(map);
+  }, [filteredData]);
 
   const top10Riset = [...filteredData].sort((a, b) => (Number(b.pendanaan) || 0) - (Number(a.pendanaan) || 0)).slice(0, 10);
-
-  // Dynamic Leaflet Loader & Zoom Listener
-  useEffect(() => {
-    if (activeTab === "peta" && typeof window !== "undefined") {
-      const linkId = "leaflet-css";
-      if (!document.getElementById(linkId)) {
-        const link = document.createElement("link");
-        link.id = linkId;
-        link.rel = "stylesheet";
-        link.href = "https://unpkg.com/leaflet@1.9.4/dist/leaflet.css";
-        document.head.appendChild(link);
-      }
-
-      const scriptId = "leaflet-js";
-      if (!(window as any).L) {
-        const script = document.createElement("script");
-        script.id = scriptId;
-        script.src = "https://unpkg.com/leaflet@1.9.4/dist/leaflet.js";
-        script.async = true;
-        script.onload = () => {
-          setupLeafletMap();
-        };
-        document.body.appendChild(script);
-      } else {
-        setupLeafletMap();
-      }
-    }
-
-    return () => {
-      if (activeTab !== "peta" && mapInstanceRef.current) {
-        mapInstanceRef.current.remove();
-        mapInstanceRef.current = null;
-        markersLayerRef.current = null;
-      }
-    };
-  }, [activeTab]);
-
-  // Otomatis pusatkan dan zoom peta ke institusi yang dicari
-  useEffect(() => {
-    if (!mapInstanceRef.current || !searchQuery.trim()) return;
-
-    const q = searchQuery.toLowerCase().trim();
-    
-    // Cari data institusi yang cocok dengan kata kunci pencarian
-    const matchedInst = petaInstitusiData.find(item => 
-      item.namaInstitusi.toLowerCase().includes(q) ||
-      item.provinsi.toLowerCase().includes(q)
-    );
-
-    if (matchedInst) {
-      // Geser peta ke koordinat institusi dengan zoom level 8 (jelas terlihat tingkat kampus)
-      mapInstanceRef.current.setView([matchedInst.lat, matchedInst.lng], 8, {
-        animate: true,
-        duration: 1
-      });
-      
-      // Update ref zoom agar langsung merender marker level institusi (>= 6)
-      currentZoomRef.current = 8;
-      updateMarkers();
-    }
-  }, [searchQuery, petaInstitusiData]);
-
-  useEffect(() => {
-    if (activeTab === "peta" && mapInstanceRef.current) {
-      updateMarkers();
-    }
-  }, [petaClusterData, petaInstitusiData, mapMetric, activeTab]);
-
-  const setupLeafletMap = () => {
-    const L = (window as any).L;
-    if (!L) return;
-    const mapContainer = document.getElementById("leaflet-map-container");
-    if (!mapContainer) return;
-
-    if (!mapInstanceRef.current) {
-      const map = L.map("leaflet-map-container", {
-        center: [-2.548926, 118.0148634],
-        zoom: 5,
-        zoomControl: true,
-        attributionControl: false
-      });
-
-      const primaryLayer = L.tileLayer("https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}", { maxZoom: 18 });
-      const fallbackLayer = L.tileLayer("https://basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png", { maxZoom: 19 });
-
-      primaryLayer.addTo(map);
-      primaryLayer.on("tileerror", () => {
-        if (map.hasLayer(primaryLayer)) {
-          map.removeLayer(primaryLayer);
-          fallbackLayer.addTo(map);
-        }
-      });
-
-      const markersLayer = L.layerGroup().addTo(map);
-      mapInstanceRef.current = map;
-      markersLayerRef.current = markersLayer;
-
-      // Event listener ketika pengguna melakukan zoom pada peta
-      map.on("zoomend", () => {
-        const currentZoom = map.getZoom();
-        currentZoomRef.current = currentZoom;
-        updateMarkers();
-      });
-
-      setTimeout(() => { map.invalidateSize(); }, 200);
-    }
-    updateMarkers();
-  };
 
   const updateMarkers = () => {
     const L = (window as any).L;
@@ -438,8 +343,8 @@ const petaInstitusiData = useMemo(() => {
 
     const zoom = currentZoomRef.current;
 
-    // JIKA ZOOM < 6: Tampilkan Klaster Provinsi
-    if (zoom < 7) {
+    // Tampilkan Klaster Provinsi jika zoom < INSTITUTION_ZOOM_THRESHOLD
+    if (zoom < INSTITUTION_ZOOM_THRESHOLD) {
       petaClusterData.forEach((item) => {
         const displayVal = mapMetric === "judul" ? item.judul : Math.round(item.dana / 1000000000);
         const labelText = mapMetric === "judul" ? `${item.judul}` : `${displayVal}M`;
@@ -465,7 +370,7 @@ const petaInstitusiData = useMemo(() => {
               <div><b>Total Judul:</b> ${item.judul} Judul</div>
               <div><b>Total Dana:</b> <span style="color: #059669; font-weight: 700;">Rp ${(item.dana / 1000000000).toFixed(2)} M</span></div>
               <div><b>Institusi:</b> ${item.institusi.size} PT</div>
-              <div style="margin-top: 6px; font-style: italic; color: #6366f1; font-size: 11px;">💡 Zoom in untuk melihat detail tiap kampus</div>
+              <div style="margin-top: 6px; font-style: italic; color: #6366f1; font-size: 11px;">💡 Zoom in (level ${INSTITUTION_ZOOM_THRESHOLD}+) untuk melihat detail tiap kampus</div>
             </div>
           </div>
         `;
@@ -474,8 +379,8 @@ const petaInstitusiData = useMemo(() => {
           .addTo(markersLayerRef.current)
           .bindPopup(popupContent);
       });
-    } 
-    // JIKA ZOOM >= 6: Pecah menjadi Marker Institusi Kampus
+    }
+    // Tampilkan Marker Institusi Kampus jika zoom >= INSTITUTION_ZOOM_THRESHOLD
     else {
       petaInstitusiData.forEach((item) => {
         const displayVal = mapMetric === "judul" ? item.judul : Math.round(item.dana / 1000000000);
@@ -513,23 +418,133 @@ const petaInstitusiData = useMemo(() => {
     }
   };
 
+  // Selalu simpan versi terbaru updateMarkers agar callback Leaflet zoomend tidak memakai state lama
+  useEffect(() => {
+    updateMarkersRef.current = updateMarkers;
+  });
+
+  // Dynamic Leaflet Loader & Zoom Listener
+  useEffect(() => {
+    if (activeTab === "peta" && typeof window !== "undefined") {
+      const linkId = "leaflet-css";
+      if (!document.getElementById(linkId)) {
+        const link = document.createElement("link");
+        link.id = linkId;
+        link.rel = "stylesheet";
+        link.href = "https://unpkg.com/leaflet@1.9.4/dist/leaflet.css";
+        document.head.appendChild(link);
+      }
+
+      const scriptId = "leaflet-js";
+      if (!(window as any).L) {
+        const script = document.createElement("script");
+        script.id = scriptId;
+        script.src = "https://unpkg.com/leaflet@1.9.4/dist/leaflet.js";
+        script.async = true;
+        script.onload = () => {
+          setupLeafletMap();
+        };
+        document.body.appendChild(script);
+      } else {
+        setupLeafletMap();
+      }
+    }
+
+    return () => {
+      if (activeTab !== "peta" && mapInstanceRef.current) {
+        mapInstanceRef.current.remove();
+        mapInstanceRef.current = null;
+        markersLayerRef.current = null;
+        currentZoomRef.current = INITIAL_MAP_ZOOM;
+      }
+    };
+  }, [activeTab]);
+
+  // Otomatis pusatkan dan zoom peta ke institusi yang dicari
+  useEffect(() => {
+    if (!mapInstanceRef.current || !searchQuery.trim()) return;
+
+    const q = searchQuery.toLowerCase().trim();
+
+    const matchedInst = petaInstitusiData.find(item =>
+      item.namaInstitusi.toLowerCase().includes(q) ||
+      item.provinsi.toLowerCase().includes(q)
+    );
+
+    if (matchedInst) {
+      currentZoomRef.current = SEARCH_FOCUS_ZOOM;
+      mapInstanceRef.current.setView([matchedInst.lat, matchedInst.lng], SEARCH_FOCUS_ZOOM, {
+        animate: true,
+        duration: 1
+      });
+      updateMarkersRef.current();
+    }
+  }, [searchQuery, petaInstitusiData]);
+
+  useEffect(() => {
+    if (activeTab === "peta" && mapInstanceRef.current) {
+      updateMarkers();
+    }
+  }, [petaClusterData, petaInstitusiData, mapMetric, activeTab]);
+
+  const setupLeafletMap = () => {
+    const L = (window as any).L;
+    if (!L) return;
+    const mapContainer = document.getElementById("leaflet-map-container");
+    if (!mapContainer) return;
+
+    if (!mapInstanceRef.current) {
+      const map = L.map("leaflet-map-container", {
+        center: [-2.548926, 118.0148634],
+        zoom: INITIAL_MAP_ZOOM,
+        zoomControl: true,
+        attributionControl: false
+      });
+
+      const primaryLayer = L.tileLayer("https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}", { maxZoom: 18 });
+      const fallbackLayer = L.tileLayer("https://basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png", { maxZoom: 19 });
+
+      primaryLayer.addTo(map);
+      primaryLayer.on("tileerror", () => {
+        if (map.hasLayer(primaryLayer)) {
+          map.removeLayer(primaryLayer);
+          fallbackLayer.addTo(map);
+        }
+      });
+
+      const markersLayer = L.layerGroup().addTo(map);
+      mapInstanceRef.current = map;
+      markersLayerRef.current = markersLayer;
+      currentZoomRef.current = map.getZoom();
+
+      // Event listener ketika pengguna melakukan zoom pada peta
+      map.on("zoomend", () => {
+        currentZoomRef.current = map.getZoom();
+        updateMarkersRef.current();
+      });
+
+      setTimeout(() => { map.invalidateSize(); }, 200);
+    }
+    updateMarkers();
+  };
+
   return (
     <div className="min-h-screen bg-slate-50 font-sans text-slate-800">
       <PublicNavbar />
 
       <main className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-12 space-y-10">
-        
+
         {/* ================= 1. HERO SECTION ================= */}
         <section className="flex flex-col-reverse md:flex-row gap-8 md:gap-12 items-center">
           <div className="w-full md:w-1/2 relative flex justify-center items-center">
-            <div 
+            <div
               className="relative w-full group cursor-pointer"
               onClick={() => setIsPdfModalOpen(true)}
             >
-              <img 
-                src="/bookrikub.png" 
-                alt="Book RIKUB" 
-                className="w-full h-auto max-h-[650px] object-contain transition-all duration-300 hover:scale-105" 
+              <img
+                src="/bookrikub.png"
+                alt="Book RIKUB"
+                className="w-full h-auto max-h-[650px] object-contain transition-all duration-300 hover:scale-105"
               />
             </div>
           </div>
@@ -540,10 +555,10 @@ const petaInstitusiData = useMemo(() => {
                 <div className="w-8 h-1 bg-orange-500 rounded-full"></div>
                 <span className="text-sm font-bold text-slate-400 tracking-widest uppercase">Tentang Program</span>
               </div>
-              <img 
-                src="/logorikub.png" 
-                alt="Logo RIKUB" 
-                className="h-12 md:h-17 w-auto object-contain -mt-2 md:-mt-4" 
+              <img
+                src="/logorikub.png"
+                alt="Logo RIKUB"
+                className="h-12 md:h-17 w-auto object-contain -mt-2 md:-mt-4"
               />
             </div>
 
@@ -551,7 +566,7 @@ const petaInstitusiData = useMemo(() => {
               <h1 className="text-3xl md:text-4xl font-bold text-slate-900 leading-tight">
                 RIKUB <span className="block text-indigo-700">Riset Konsorsium Unggulan Berdampak</span>
               </h1>
-              
+
               <div className="text-slate-600 space-y-4 text-lg leading-relaxed text-justify mt-6">
                 <p>Riset Konsorsium Unggulan Berdampak (RIKUB) membangun ekosistem penelitian perguruan tinggi yang produktif dengan mendorong kolaborasi antarpeneliti agar riset tidak berhenti pada skala prototipe. Pendekatan terpadu ini mengakselerasi hilirisasi inovasi dari hulu ke hilir dengan menyatukan perguruan tinggi, industri, pemerintah, dan off-taker demi mempercepat pengembangan riset nasional. Target akhirnya adalah menghasilkan produk unggulan yang memberikan dampak nyata bagi masyarakat.</p>
               </div>
@@ -601,7 +616,7 @@ const petaInstitusiData = useMemo(() => {
           {/* TABS NAVIGATION */}
           <div className="flex border-b border-slate-200 mb-6 overflow-x-auto">
             {["ringkasan", "sebaran", "top10", "peta"].map((tab) => (
-              <button 
+              <button
                 key={tab}
                 onClick={() => setActiveTab(tab)}
                 className={`px-6 py-3 text-sm font-semibold capitalize border-b-2 transition-colors whitespace-nowrap cursor-pointer ${
@@ -629,11 +644,11 @@ const petaInstitusiData = useMemo(() => {
                     </div>
                     <div>
                       <h3 className="text-sm font-bold text-indigo-900 uppercase tracking-wide mb-1">Total Anggaran</h3>
-                      <p className="text-2xl font-black text-slate-800 mb-1">Rp {totalAnggaran.toLocaleString('id-ID')}</p>
-                      <p className="text-xs text-slate-500 font-medium">Rata-rata Rp {rataRata.toLocaleString('id-ID', { maximumFractionDigits: 0 })} / judul</p>
+                      <p className="text-2xl font-black text-slate-800 mb-1">Rp {totalAnggaran.toLocaleString("id-ID")}</p>
+                      <p className="text-xs text-slate-500 font-medium">Rata-rata Rp {rataRata.toLocaleString("id-ID", { maximumFractionDigits: 0 })} / judul</p>
                     </div>
                   </div>
-                  
+
                   <div className="bg-gradient-to-br from-emerald-50 to-white border border-emerald-100 rounded-2xl p-6 shadow-sm flex items-start gap-4 hover:shadow-md transition-shadow">
                     <div className="w-12 h-12 rounded-xl bg-emerald-500 text-white flex items-center justify-center shrink-0 shadow-lg shadow-emerald-200">
                       <svg className="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" /></svg>
@@ -699,8 +714,10 @@ const petaInstitusiData = useMemo(() => {
                       <h3 className="font-bold text-slate-800">Status Institusi</h3>
                     </div>
                     <div className="flex-1 flex flex-col items-center justify-center">
-                      <div className="relative w-40 h-40 rounded-full flex items-center justify-center mb-6 shadow-inner"
-                           style={{ background: `conic-gradient(${pieGradientStops})` }}>
+                      <div
+                        className="relative w-40 h-40 rounded-full flex items-center justify-center mb-6 shadow-inner"
+                        style={{ background: `conic-gradient(${pieGradientStops})` }}
+                      >
                         <div className="absolute inset-4 bg-white rounded-full flex flex-col items-center justify-center shadow-md">
                           <span className="text-3xl font-black text-slate-800">{totalJudulInstitusi}</span>
                           <span className="text-xs font-semibold text-slate-400 uppercase tracking-wider">Total Judul</span>
@@ -799,7 +816,7 @@ const petaInstitusiData = useMemo(() => {
                               <span className="bg-blue-50 text-blue-700 px-2.5 py-1 rounded-md text-xs font-bold border border-blue-100">{row.tahun_pendanaan}</span>
                             </td>
                             <td className="px-4 py-4 text-right font-black text-emerald-600 text-base">
-                              Rp {Number(row.pendanaan).toLocaleString('id-ID')}
+                              Rp {Number(row.pendanaan).toLocaleString("id-ID")}
                             </td>
                           </tr>
                         ))}
@@ -813,16 +830,16 @@ const petaInstitusiData = useMemo(() => {
               {activeTab === "peta" && (
                 <div className="space-y-6 animate-in fade-in duration-300">
                   <div className="bg-white border border-slate-200 rounded-3xl p-6 shadow-sm relative space-y-4">
-                    
+
                     {/* Header Controls */}
                     <div className="flex flex-col md:flex-row justify-between items-center gap-4 bg-slate-50 p-3 rounded-2xl border border-slate-200/60">
                       <div className="relative w-full md:w-96">
                         <svg className="w-5 h-5 absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                           <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z" />
                         </svg>
-                        <input 
-                          type="text" 
-                          placeholder="Cari penelitian, universitas, atau peneliti..." 
+                        <input
+                          type="text"
+                          placeholder="Cari penelitian, universitas, atau peneliti..."
                           value={searchQuery}
                           onChange={(e) => setSearchQuery(e.target.value)}
                           className="w-full pl-10 pr-4 py-2 bg-white rounded-xl border border-slate-200 text-sm outline-none focus:ring-2 focus:ring-indigo-500 shadow-sm"
@@ -830,13 +847,13 @@ const petaInstitusiData = useMemo(() => {
                       </div>
 
                       <div className="flex items-center gap-2">
-                        <button 
+                        <button
                           onClick={() => setMapMetric("judul")}
                           className={`px-4 py-2 text-xs font-bold rounded-xl transition-all cursor-pointer shadow-sm ${mapMetric === "judul" ? "bg-indigo-600 text-white" : "bg-white text-slate-600 hover:bg-slate-100"}`}
                         >
                           Jumlah Judul
                         </button>
-                        <button 
+                        <button
                           onClick={() => setMapMetric("dana")}
                           className={`px-4 py-2 text-xs font-bold rounded-xl transition-all cursor-pointer shadow-sm ${mapMetric === "dana" ? "bg-indigo-600 text-white" : "bg-white text-slate-600 hover:bg-slate-100"}`}
                         >
@@ -849,7 +866,7 @@ const petaInstitusiData = useMemo(() => {
                     <div className="relative w-full h-[520px] rounded-2xl overflow-hidden border border-slate-200 shadow-inner">
                       <div id="leaflet-map-container" className="w-full h-full z-10"></div>
                       <div className="absolute bottom-3 left-3 z-[400] bg-white/90 backdrop-blur-sm px-3 py-1.5 rounded-lg border border-slate-200 shadow-sm text-xs font-semibold text-slate-600">
-                        💡 Tips: Zoom in (perbesar peta) untuk melihat detail titik per kampus/institusi.
+                        💡 Tips: Zoom in ke level {INSTITUTION_ZOOM_THRESHOLD}+ untuk melihat detail titik per kampus/institusi.
                       </div>
                     </div>
 
@@ -858,7 +875,7 @@ const petaInstitusiData = useMemo(() => {
                       <div className="bg-gradient-to-r from-slate-900 to-indigo-950 text-white p-4 rounded-2xl shadow-md border border-slate-800 flex justify-between items-center">
                         <div>
                           <span className="text-xs text-slate-400 font-semibold block uppercase tracking-wider mb-1">Total Penelitian</span>
-                          <span className="text-2xl font-black text-white">{totalJudul.toLocaleString('id-ID')}</span>
+                          <span className="text-2xl font-black text-white">{totalJudul.toLocaleString("id-ID")}</span>
                         </div>
                         <div className="w-10 h-10 rounded-xl bg-indigo-500/20 text-indigo-400 flex items-center justify-center">
                           <svg className="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19.428 15.428a2 2 0 00-1.022-.547l-2.387-.477a6 6 0 00-3.86.517l-.318.158a6 6 0 01-3.86.517L6.05 15.21a2 2 0 00-1.806.547M8 4h8l-1 1v5.172a2 2 0 00.586 1.414l5 5c1.26 1.26.367 3.414-1.415 3.414H4.828c-1.782 0-2.674-2.154-1.414-3.414l5-5A2 2 0 009 10.172V5L8 4z" /></svg>
@@ -868,7 +885,7 @@ const petaInstitusiData = useMemo(() => {
                       <div className="bg-gradient-to-r from-slate-900 to-slate-950 text-white p-4 rounded-2xl shadow-md border border-slate-800 flex justify-between items-center">
                         <div>
                           <span className="text-xs text-slate-400 font-semibold block uppercase tracking-wider mb-1">Perguruan Tinggi</span>
-                          <span className="text-2xl font-black text-white">{uniqueInstitusi.toLocaleString('id-ID')}</span>
+                          <span className="text-2xl font-black text-white">{uniqueInstitusi.toLocaleString("id-ID")}</span>
                         </div>
                         <div className="w-10 h-10 rounded-xl bg-blue-500/20 text-blue-400 flex items-center justify-center">
                           <svg className="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 14l9-5-9-5-9 5 9 5z" /><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 14l6.16-3.422a12.083 12.083 0 01.665 6.479A11.952 11.952 0 0112 20.055a11.952 11.952 0 01-6.824-2.998 12.078 12.078 0 01.665-6.479L12 14z" /></svg>
@@ -907,17 +924,17 @@ const petaInstitusiData = useMemo(() => {
         </section>
 
       </main>
-       
+
       <PublicFooter />
 
       {/* ================= MODAL PDF PANDUAN ================= */}
       {isPdfModalOpen && (
         <div className="fixed inset-0 z-[100] flex items-center justify-center p-4 bg-black/70 backdrop-blur-sm transition-all animate-in fade-in duration-300">
           <div className="bg-white rounded-2xl shadow-2xl w-full max-w-5xl h-[85vh] overflow-hidden flex flex-col animate-in zoom-in-95 duration-200">
-            
+
             <div className="flex justify-between items-center p-4 border-b border-slate-200 bg-slate-50">
               <h3 className="font-bold text-slate-800 text-lg">Panduan RIKUB 2026</h3>
-              <button 
+              <button
                 onClick={() => setIsPdfModalOpen(false)}
                 className="p-2 bg-slate-200 hover:bg-slate-300 text-slate-700 rounded-lg transition-colors cursor-pointer"
               >
@@ -926,8 +943,8 @@ const petaInstitusiData = useMemo(() => {
             </div>
 
             <div className="flex-1 bg-slate-100 relative">
-              <iframe 
-                src="https://drive.google.com/file/d/1xNcHh3A2pD3ZBCUcvia0UvxDcw_t7bG2/preview" 
+              <iframe
+                src="https://drive.google.com/file/d/1xNcHh3A2pD3ZBCUcvia0UvxDcw_t7bG2/preview"
                 className="w-full h-full border-none"
                 title="Panduan RIKUB PDF"
                 allow="autoplay"
@@ -935,9 +952,9 @@ const petaInstitusiData = useMemo(() => {
             </div>
 
             <div className="p-4 border-t border-slate-200 bg-slate-50 flex justify-end">
-              <a 
-                href="https://drive.google.com/file/d/1xNcHh3A2pD3ZBCUcvia0UvxDcw_t7bG2/view?usp=sharing" 
-                target="_blank" 
+              <a
+                href="https://drive.google.com/file/d/1xNcHh3A2pD3ZBCUcvia0UvxDcw_t7bG2/view?usp=sharing"
+                target="_blank"
                 rel="noopener noreferrer"
                 className="px-4 py-2 bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-medium rounded-lg transition-colors flex items-center gap-2 cursor-pointer"
               >
