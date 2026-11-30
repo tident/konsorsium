@@ -56,14 +56,37 @@ export default function LandingPage() {
             <p className="text-slate-500 mb-8 text-lg">
               Rangkaian monev onsite telah selesai dilaksanakan, dengan total 8 penerima pendanaan diatas 1M yang telah dikunjungi. Berikut adalah dokumentasi kegiatan monev onsite tersebut.
             </p>
-            
-            {/* Tombol Explore Projects (Mengarah ke RIKUB) */}
-            <div>
-              <Link 
-                href="/rikub" 
-                className="bg-indigo-900 hover:bg-indigo-800 text-white px-8 py-3 rounded-full font-semibold transition-colors shadow-md inline-block cursor-pointer"
+
+            {/* Tombol Navigasi ke RIKUB & ASKUB */}
+            <div className="flex flex-wrap items-center gap-3">
+              <Link
+                href="/rikub"
+                className="bg-indigo-900 hover:bg-indigo-800 text-white px-7 py-3 rounded-full font-semibold transition-colors shadow-md inline-flex items-center justify-center cursor-pointer"
               >
                 Explore Projects
+              </Link>
+
+              <Link
+                href="/rikub?tab=ai"
+                className="bg-indigo-50 hover:bg-indigo-100 text-indigo-900 border border-indigo-200 px-5 py-3 rounded-full font-semibold transition-all inline-flex items-center gap-2 cursor-pointer"
+                title="Buka Asisten RIKUB (ASKUB)"
+              >
+                {/* Ikon Bohlam (sama dengan halaman RIKUB) */}
+                <svg
+                  className="w-4 h-4 text-indigo-600 shrink-0"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth={2}
+                  viewBox="0 0 24 24"
+                  aria-hidden="true"
+                >
+                  <path
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                    d="M9.663 17h4.673M12 3v1m6.364 1.636l-.707.707M21 12h-1M4 12H3m3.343-5.657l-.707-.707m2.828 9.9a5 5 0 117.072 0l-.548.547A3.374 3.374 0 0014 18.469V19a2 2 0 11-4 0v-.531c0-.895-.356-1.754-.988-2.386l-.548-.547z"
+                  />
+                </svg>
+                <span>ASKUB</span>
               </Link>
             </div>
           </div>
@@ -185,11 +208,11 @@ export default function LandingPage() {
           <div className="md:w-1/3">
             <div className="flex items-center gap-2 mb-2">
               <div className="w-8 h-0.5 bg-orange-500"></div>
-              <span className="text-sm font-bold text-slate-400 tracking-widest uppercase">About</span>
+              <span className="text-sm font-bold text-slate-400 tracking-widest uppercase">Tentang Kami</span>
             </div>
-            <h2 className="text-3xl font-bold text-slate-900 mb-8">
-              Welcome to<br /><span className="text-indigo-900">Tim Konsorsium</span>
-            </h2>
+            <h4 className="text-3xl font-bold text-slate-900 mb-8">
+              Mengorkestrasi Riset<br />Kolaboratif yang Berdampak
+            </h4>
             {/* Logo Kementerian (Placeholder) */}
             <div className="flex gap-2">
               {[1, 2, 3, 4].map(i => (
@@ -203,10 +226,10 @@ export default function LandingPage() {
           {/* Kanan: Teks Deskripsi */}
           <div className="md:w-2/3 text-slate-600 space-y-4 text-lg leading-relaxed">
             <p className="font-semibold text-slate-800">
-              Lorem Ipsum is simply dummy text of the printing and typesetting industry. Lorem Ipsum has been the industry's standard dummy text ever since 1966, when designers at Letraset and James Mosley, the librarian at St Bride Printing Library in London, took a 1914 Cicero translation and scrambled it to make dummy text for Letraset's Body Type sheets.
+              Tim Kerja Konsorsium merupakan unit kerja di bawah naungan Direktorat Penelitian dan Pengabdian kepada Masyarakat (DPPM), Direktorat Jenderal Riset dan Pengembangan, Kementerian Pendidikan Tinggi, Sains, dan Teknologi. Kami berfokus pada pengelolaan, pendampingan, serta pemantauan berbagai skema pendanaan riset kolaboratif nasional maupun internasional—seperti RIKUB, KIRRANA, dan PAIR—untuk mempercepat hilirisasi inovasi perguruan tinggi.
             </p>
             <p>
-             It has survived not only many decades, but also the leap into electronic typesetting, remaining essentially unchanged. It was popularised thanks to these sheets and more recently with desktop publishing software like Aldus PageMaker and Microsoft Word including versions of Lorem Ipsum.
+            Melalui tata kelola program yang akuntabel dan berbasis dampak, kami menghubungkan para peneliti dengan mitra industri, pemerintah, serta pemangku kepentingan terkait. Sinergi lintas sektor ini dirancang untuk memastikan setiap konsorsium riset mampu menjawab tantangan strategis bangsa secara nyata dan berkelanjutan.
             </p>
           </div>
         </div>

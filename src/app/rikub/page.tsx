@@ -138,6 +138,53 @@ const getDeterministicOffset = (key: string) => {
   return { latOffset, lngOffset };
 };
 
+// Kamus Alias Universitas
+const UNIVERSITY_ALIASES: Record<string, string> = {
+  "unhas": "UNIVERSITAS HASANUDDIN",
+  "ui": "UNIVERSITAS INDONESIA",
+  "itb": "INSTITUT TEKNOLOGI BANDUNG",
+  "its": "INSTITUT TEKNOLOGI SEPULUH NOPEMBER",
+  "ugm": "UNIVERSITAS GADJAH MADA",
+  "undip": "UNIVERSITAS DIPONEGORO",
+  "unpad": "UNIVERSITAS PADJADJARAN",
+  "unand": "UNIVERSITAS ANDALAS",
+  "ipb": "INSTITUT PERTANIAN BOGOR",
+  "ub": "UNIVERSITAS BRAWIJAYA",
+  "unair": "UNIVERSITAS AIRLANGGA",
+  "unram": "UNIVERSITAS MATARAM",
+  "uny": "UNIVERSITAS NEGERI YOGYAKARTA",
+  "unm": "UNIVERSITAS NEGERI MAKASSAR",
+  "unimed": "UNIVERSITAS NEGERI MEDAN",
+  "uns": "UNIVERSITAS NEGERI SEMARANG",
+  "unnes": "UNIVERSITAS NEGERI SEMARANG",
+  "unj": "UNIVERSITAS NEGERI JAKARTA",
+  "unud": "UNIVERSITAS UDAYANA",
+  "unibraw": "UNIVERSITAS BRAWIJAYA",
+  "unmul": "UNIVERSITAS MULAWARMAN",
+  "untan": "UNIVERSITAS TANJUNGPURA",
+  "unsri": "UNIVERSITAS SRIWIJAYA",
+  "unila": "UNIVERSITAS LAMPUNG",
+  "unri": "UNIVERSITAS RIAU",
+  "ung": "UNIVERSITAS NEGERI GORONTALO",
+  "untad": "UNIVERSITAS TADULAKO",
+  "unhalu": "UNIVERSITAS HALU OLEO",
+  "uho": "UNIVERSITAS HALU OLEO",
+};
+
+// Kamus Pulau -> Daftar Provinsi
+const ISLAND_MAP: Record<string, string[]> = {
+  "jawa": ["JAWA BARAT", "JAWA TENGAH", "JAWA TIMUR", "BANTEN", "DKI JAKARTA", "DI YOGYAKARTA", "D.I. YOGYAKARTA", "YOGYAKARTA"],
+  "sumatera": ["ACEH", "SUMATERA UTARA", "SUMATERA BARAT", "RIAU", "JAMBI", "SUMATERA SELATAN", "BENGKULU", "LAMPUNG", "KEPULAUAN BANGKA BELITUNG", "KEPULAUAN RIAU"],
+  "sumatra": ["ACEH", "SUMATERA UTARA", "SUMATERA BARAT", "RIAU", "JAMBI", "SUMATERA SELATAN", "BENGKULU", "LAMPUNG", "KEPULAUAN BANGKA BELITUNG", "KEPULAUAN RIAU"],
+  "kalimantan": ["KALIMANTAN BARAT", "KALIMANTAN TENGAH", "KALIMANTAN SELATAN", "KALIMANTAN TIMUR", "KALIMANTAN UTARA"],
+  "sulawesi": ["SULAWESI UTARA", "SULAWESI TENGAH", "SULAWESI SELATAN", "SULAWESI TENGGARA", "GORONTALO", "SULAWESI BARAT"],
+  "papua": ["PAPUA", "PAPUA BARAT", "PAPUA SELATAN", "PAPUA TENGAH", "PAPUA PEGUNUNGAN", "PAPUA BARAT DAYA"],
+  "bali": ["BALI"],
+  "nusa tenggara": ["NUSA TENGGARA BARAT", "NUSA TENGGARA TIMUR", "NTB", "NTT"],
+  "ntb": ["NUSA TENGGARA BARAT"],
+  "ntt": ["NUSA TENGGARA TIMUR"],
+};
+
 export default function RikubPage() {
   const [data, setData] = useState<RikubData[]>([]);
   const [loading, setLoading] = useState(true);
@@ -155,6 +202,257 @@ export default function RikubPage() {
   const [chartProvinsiMode, setChartProvinsiMode] = useState<"dana" | "judul">("dana");
   const [mapMetric, setMapMetric] = useState<"judul" | "dana">("judul");
   const [isPdfModalOpen, setIsPdfModalOpen] = useState(false);
+  // State untuk AI Agent
+  const [aiQuery, setAiQuery] = useState("");
+  const [aiResult, setAiResult] = useState<any[] | null>(null);
+  const [aiSummary, setAiSummary] = useState("");
+  const [isAiSearching, setIsAiSearching] = useState(false);
+
+    // Fungsi Warna Badge Bidang Fokus
+  const getBidangColor = (bidang: string) => {
+  const b = (bidang || "").toLowerCase();
+
+  if (b.includes("kesehatan")) {
+    return "bg-emerald-50 text-emerald-700 border-emerald-200";
+  }
+  if (b.includes("pangan")) {
+    return "bg-amber-50 text-amber-800 border-amber-200";
+  }
+  if (b.includes("energi")) {
+    return "bg-orange-50 text-orange-700 border-orange-200";
+  }
+  if (b.includes("transportasi")) {
+    return "bg-blue-50 text-blue-700 border-blue-200";
+  }
+  if (b.includes("kemaritiman")) {
+    return "bg-cyan-50 text-cyan-800 border-cyan-200";
+  }
+  if (b.includes("sosial")) {
+    return "bg-purple-50 text-purple-700 border-purple-200";
+  }
+  if (b.includes("pertahanan")) {
+    return "bg-rose-50 text-rose-700 border-rose-200";
+  }
+  if (b.includes("produk rekayasa")) {
+    return "bg-zinc-100 text-zinc-800 border-zinc-300";
+  }
+
+  // Warna default jika tidak ada yang cocok
+  return "bg-slate-100 text-slate-600 border-slate-200";
+};
+
+  // ==========================================
+  // LOGIKA PARSER ASISTEN RIKUB
+  // ==========================================
+   const handleAiSearch = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!aiQuery.trim()) return;
+
+    setIsAiSearching(true);
+    setAiSummary("");
+    setAiResult(null);
+
+    setTimeout(() => {
+      const rawQuery = aiQuery.toLowerCase().trim();
+      const q = " " + rawQuery + " "; // Padding spasi untuk pencocokan kata utuh
+      
+      let matchedData = [...data];
+      const appliedFilters: string[] = [];
+
+      // 0. Cek Guardrail: Apakah ada kata kunci yang dikenali?
+      let hasRecognizedKeyword = false;
+
+      // ==========================================
+      // X. CEK KEYWORD "TAMPILKAN SEMUA DATA"
+      // ==========================================
+      const showAllKeywords = ["semua data", "tampilkan semua", "semua", "all", "seluruh data", "tampilkan seluruh"];
+      const isShowAllRequested = showAllKeywords.some(keyword => rawQuery.includes(keyword));
+
+      if (isShowAllRequested) {
+        const totalDana = data.reduce((sum, row) => sum + (Number(row.pendanaan) || 0), 0);
+        setAiSummary(`✅ Menampilkan SELURUH data RIKUB (${data.length} riset).\nTotal Dana Keseluruhan: Rp ${totalDana.toLocaleString("id-ID")}`);
+        setAiResult(data);
+        setIsAiSearching(false);
+        return; // Langsung berhenti, tidak perlu filter lain
+      }
+
+      // A. Deteksi Tahun
+      const yearMatch = rawQuery.match(/\b(20\d{2})\b/);
+      if (yearMatch) {
+        const year = yearMatch[1];
+        matchedData = matchedData.filter(row => String(row.tahun_pendanaan).trim() === year);
+        appliedFilters.push(`Tahun ${year}`);
+        hasRecognizedKeyword = true;
+      }
+
+      // B. Deteksi Universitas (Gunakan Alias + Nama Lengkap)
+      const allInstitutions = Array.from(new Set(data.map(r => String(r.nama_institusi_ketua_konsorsium).toUpperCase())));
+      
+      // Cek Alias dulu
+      let foundInst: string | null = null;
+      for (const [alias, fullName] of Object.entries(UNIVERSITY_ALIASES)) {
+        // Regex dengan word boundary (\b) agar "ui" tidak cocok dengan "rumah"
+        const aliasRegex = new RegExp(`\\b${alias}\\b`, 'i');
+        if (aliasRegex.test(rawQuery)) {
+          // Cek apakah nama lengkapnya ada di database kita
+          const matchedFullName = allInstitutions.find(inst => inst.includes(fullName) || fullName.includes(inst));
+          if (matchedFullName) {
+            foundInst = matchedFullName;
+            break;
+          }
+        }
+      }
+      
+      // Jika tidak ketemu lewat alias, cari langsung di nama institusi database
+      if (!foundInst) {
+        const directInst = allInstitutions.find(inst => rawQuery.includes(inst.toLowerCase()));
+        if (directInst) foundInst = directInst;
+      }
+
+      if (foundInst) {
+        matchedData = matchedData.filter(row => String(row.nama_institusi_ketua_konsorsium).toUpperCase() === foundInst);
+        appliedFilters.push(`Institusi: ${foundInst}`);
+        hasRecognizedKeyword = true;
+      }
+
+      // C. Deteksi Bidang Fokus (word boundary)
+      const allBidang = Array.from(new Set(data.map(r => String(r.bidang_fokus).toUpperCase())));
+      const foundBidang = allBidang.find(bid => {
+        const regex = new RegExp(`\\b${bid.toLowerCase()}\\b`, 'i');
+        return regex.test(rawQuery);
+      });
+      if (foundBidang) {
+        matchedData = matchedData.filter(row => String(row.bidang_fokus).toUpperCase() === foundBidang);
+        appliedFilters.push(`Bidang: ${foundBidang}`);
+        hasRecognizedKeyword = true;
+      }
+
+
+      // D0. Deteksi Pulau (Jawa, Sumatera, Kalimantan, dll)
+      let matchedIsland = false;
+      for (const [islandName, provinces] of Object.entries(ISLAND_MAP)) {
+        // Cek apakah query mengandung nama pulau (dengan word boundary agar "jawa" tidak cocok dengan "jawa timur" secara spesifik)
+        const islandRegex = new RegExp(`\\b${islandName}\\b`, 'i');
+        
+        if (islandRegex.test(rawQuery)) {
+          // Jika yang diketik adalah "jawa timur" (provinsi), jangan anggap sebagai pulau
+          // Hanya anggap pulau jika user TIDAK mengetik nama provinsi lengkap
+          const isProvinceSpecified = provinces.some(prov => 
+            rawQuery.toLowerCase().includes(prov.toLowerCase())
+          );
+          
+          if (!isProvinceSpecified) {
+            // Filter data berdasarkan daftar provinsi di pulau tersebut
+            matchedData = matchedData.filter(row => {
+              const rowProv = String(row.provinsi_instansi_ketua_konsorsium || "").toUpperCase().trim();
+              return provinces.includes(rowProv);
+            });
+            
+            if (!appliedFilters.some(f => f.includes("Pulau"))) {
+              appliedFilters.push(`Pulau: ${islandName.charAt(0).toUpperCase() + islandName.slice(1)}`);
+            }
+            hasRecognizedKeyword = true;
+            matchedIsland = true;
+            break; // Hentikan loop jika sudah menemukan pulau yang cocok
+          }
+        }
+      }
+
+      // D. Deteksi Provinsi (Fleksibel & Anti-Dobel)
+      // Hanya jalankan jika filter pulau TIDAK aktif
+      const cleanQueryForProv = rawQuery.replace(/\s+/g, ' ').toLowerCase();
+      
+      const allProvinces = Array.from(new Set(
+        data.map(r => String(r.provinsi_instansi_ketua_konsorsium || "").trim().toUpperCase())
+            .filter(Boolean)
+      ));
+
+      const foundProv = allProvinces.find(prov => {
+        const cleanProv = prov.toLowerCase();
+        return cleanQueryForProv.includes(cleanProv) || cleanProv.includes(cleanQueryForProv);
+      });
+
+      if (foundProv && !matchedIsland) {
+        // Filter data berdasarkan provinsi (sudah uppercase dari Langkah A)
+        matchedData = matchedData.filter(row => 
+          String(row.provinsi_instansi_ketua_konsorsium || "").toUpperCase().trim() === foundProv
+        );
+        
+        // Cegah filter dobel
+        if (!appliedFilters.some(f => f.includes("Provinsi"))) {
+          appliedFilters.push(`Provinsi: ${foundProv}`);
+        }
+        hasRecognizedKeyword = true;
+      }
+
+      // E. Deteksi Tipe Institusi (PTN/PTS/POLTEK)
+      const tipeKeywords = ["ptn", "pts", "poltek", "politeknik"];
+      const foundTipe = tipeKeywords.find(tipe => q.includes(` ${tipe} `));
+      if (foundTipe) {
+        const tipeTarget = foundTipe === "politeknik" ? "POLTEK" : foundTipe.toUpperCase();
+        matchedData = matchedData.filter(row => String(row.status_institusi_ketua_konsorsium).toUpperCase().includes(tipeTarget));
+        appliedFilters.push(`Tipe: ${tipeTarget}`);
+        hasRecognizedKeyword = true;
+      }
+
+       // F. Deteksi Judul Proposal (Full-Text Search)
+      // Hanya dijalankan jika belum ada filter lain yang dikenali (atau sebagai filter tambahan)
+      // Kita bersihkan query dari kata-kata umum (stopwords) agar pencarian judul lebih akurat
+      const stopwords = ["cari", "tampilkan", "data", "riset", "penelitian", "yang", "dan", "atau", "dari", "untuk", "tahun", "bidang", "universitas", "proposal", "judul", "tentang", "di", "ke", "pada", "dengan", "adalah", "ini", "itu", "saya", "ingin", "mau", "lihat", "semua", "ptn", "pts", "poltek", "politeknik"];
+      
+      // Buang angka tahun (sudah ditangani filter tahun)
+      const cleanedQueryForTitle = rawQuery
+        .replace(/\b(20\d{2})\b/g, "")
+        .split(/\s+/)
+        .filter(word => word.length > 2 && !stopwords.includes(word.toLowerCase()))
+        .join(" ")
+        .trim();
+
+      // Jika ada "sisa kata" yang bukan stopwords, coba cari di judul
+       if (cleanedQueryForTitle.length > 0 && !hasRecognizedKeyword) {
+        const titleMatches = matchedData.filter(row => 
+          String(row.judul_proposal || "").toLowerCase().includes(cleanedQueryForTitle.toLowerCase())
+        );
+
+        if (titleMatches.length > 0) {
+          matchedData = titleMatches;
+          appliedFilters.push(`Kata Kunci Judul: "${cleanedQueryForTitle}"`);
+          hasRecognizedKeyword = true;
+        } else if (!hasRecognizedKeyword) {
+          // Jika query tidak mengandung filter lain DAN tidak ada di judul, coba cari per-kata
+          const words = cleanedQueryForTitle.split(/\s+/).filter(w => w.length > 3);
+          if (words.length > 0) {
+            const partialMatches = data.filter(row => {
+              const title = String(row.judul_proposal || "").toLowerCase();
+              return words.some(word => title.includes(word.toLowerCase()));
+            });
+            
+            if (partialMatches.length > 0) {
+              matchedData = partialMatches;
+              appliedFilters.push(`Judul mengandung kata: "${words.join(", ")}"`);
+              hasRecognizedKeyword = true;
+            }
+          }
+        }
+      }
+
+      // 2. Evaluasi Hasil
+      if (!hasRecognizedKeyword) {
+        // GUARDRAIL: Di luar konteks
+      setAiSummary(`Maaf, saya tidak memahami pertanyaan "${aiQuery}". \n\nAsisten RIKUB hanya bisa membantu mencari data berdasarkan:\n• Tahun (contoh: 2025)\n• Universitas (contoh: UNHAS, UI, ITB)\n• Bidang Fokus (contoh: Kesehatan, Pangan)\n• Provinsi (contoh: Jawa Barat)\n• Tipe Institusi (PTN, PTS)\n• Judul Proposal (contoh: "diabetes", "teknologi IoT")\n• Atau ketik "Tampilkan Semua" untuk melihat seluruh data.`);
+      } else if (matchedData.length > 0) {
+        const totalDana = matchedData.reduce((sum, row) => sum + (Number(row.pendanaan) || 0), 0);
+        const filterText = `[${appliedFilters.join(", ")}]`;
+        setAiSummary(`✅ Ditemukan ${matchedData.length} riset dengan filter ${filterText}.\nTotal Dana: Rp ${totalDana.toLocaleString("id-ID")}`);
+        setAiResult(matchedData);
+      } else {
+        setAiSummary(`Tidak ditemukan data yang cocok dengan filter: ${appliedFilters.join(", ")}. Coba kombinasikan kata kunci lain.`);
+        setAiResult([]);
+      }
+
+      setIsAiSearching(false);
+    }, 800);
+  };
 
   // Ref untuk Peta & Zoom Level Tracking
   const mapInstanceRef = useRef<any>(null);
@@ -165,7 +463,14 @@ export default function RikubPage() {
   useEffect(() => {
     const fetchData = async () => {
       const res = await callApi("getRikubData");
-      if (res.success) setData(res.data);
+      if (res.success) {
+        // Normalisasi provinsi agar seragam (huruf besar, tanpa spasi ekstra)
+        const cleanData = res.data.map((row: RikubData) => ({
+          ...row,
+          provinsi_instansi_ketua_konsorsium: String(row.provinsi_instansi_ketua_konsorsium || "").trim().toUpperCase(),
+        }));
+        setData(cleanData);
+      }
       setLoading(false);
     };
     fetchData();
@@ -487,6 +792,36 @@ export default function RikubPage() {
     }
   }, [petaClusterData, petaInstitusiData, mapMetric, activeTab]);
 
+  useEffect(() => {
+      if (typeof window === "undefined") return;
+
+      const params = new URLSearchParams(window.location.search);
+      const isFromAskub = params.get("tab") === "ai";
+
+      if (!isFromAskub) return;
+
+      // Pastikan mulai dari atas agar efek scroll down terlihat jelas
+      window.scrollTo({ top: 0, behavior: "instant" as ScrollBehavior });
+
+      const scrollTimer = setTimeout(() => {
+        const target = document.getElementById("asisten-rikub");
+        if (target) {
+          const yOffset = -96; // Kompensasi tinggi navbar (setara scroll-mt-24)
+          const y = target.getBoundingClientRect().top + window.scrollY + yOffset;
+          window.scrollTo({ top: y, behavior: "smooth" });
+        }
+      }, 150);
+
+      const tabTimer = setTimeout(() => {
+        setActiveTab("ai");
+      }, 650);
+
+      return () => {
+        clearTimeout(scrollTimer);
+        clearTimeout(tabTimer);
+      };
+    }, []);
+
   const setupLeafletMap = () => {
     const L = (window as any).L;
     if (!L) return;
@@ -568,7 +903,7 @@ export default function RikubPage() {
               </h1>
 
               <div className="text-slate-600 space-y-4 text-lg leading-relaxed text-justify mt-6">
-                <p>Riset Konsorsium Unggulan Berdampak (RIKUB) membangun ekosistem penelitian perguruan tinggi yang produktif dengan mendorong kolaborasi antarpeneliti agar riset tidak berhenti pada skala prototipe. Pendekatan terpadu ini mengakselerasi hilirisasi inovasi dari hulu ke hilir dengan menyatukan perguruan tinggi, industri, pemerintah, dan off-taker demi mempercepat pengembangan riset nasional. Target akhirnya adalah menghasilkan produk unggulan yang memberikan dampak nyata bagi masyarakat.</p>
+                <p>Riset Konsorsium Unggulan Berdampak (RIKUB) membangun ekosistem penelitian perguruan tinggi yang produktif dengan mendorong kolaborasi antar peneliti agar riset tidak berhenti pada skala prototipe. Pendekatan terpadu ini mengakselerasi hilirisasi inovasi dari hulu ke hilir dengan menyatukan perguruan tinggi, industri, pemerintah, dan off-taker demi mempercepat pengembangan riset nasional. Target akhirnya adalah menghasilkan produk unggulan yang memberikan dampak nyata bagi masyarakat.</p>
               </div>
             </div>
           </div>
@@ -615,7 +950,7 @@ export default function RikubPage() {
 
           {/* TABS NAVIGATION */}
           <div className="flex border-b border-slate-200 mb-6 overflow-x-auto">
-            {["ringkasan", "sebaran", "top10", "peta"].map((tab) => (
+            {["ringkasan", "sebaran", "top10", "peta", "ai"].map((tab) => (
               <button
                 key={tab}
                 onClick={() => setActiveTab(tab)}
@@ -623,51 +958,76 @@ export default function RikubPage() {
                   activeTab === tab ? "border-indigo-600 text-indigo-700" : "border-transparent text-slate-500 hover:text-slate-700"
                 }`}
               >
-                {tab === "top10" ? "Top 10 Riset" : tab === "peta" ? "Peta Wilayah" : tab}
+              {tab === "top10" ? "Top 10 Riset" : tab === "peta" ? "Peta Wilayah" : tab === "ai" ? "ASKUB (Data)" : tab}
               </button>
             ))}
           </div>
 
           {/* TAB CONTENT */}
-          {loading ? (
-            <div className="flex justify-center py-12">
-              <div className="w-8 h-8 border-4 border-indigo-200 border-t-indigo-600 rounded-full animate-spin"></div>
-            </div>
-          ) : (
+          <div id="asisten-rikub" className="scroll-mt-24">
+            {loading ? (
+              <div className="flex justify-center py-12">
+                <div className="w-8 h-8 border-4 border-indigo-200 border-t-indigo-600 rounded-full animate-spin"></div>
+              </div>
+            ) : (
             <div>
               {/* ================= TAB RINGKASAN ================= */}
               {activeTab === "ringkasan" && (
                 <div className="grid grid-cols-1 md:grid-cols-3 gap-6 animate-in fade-in duration-300">
-                  <div className="bg-gradient-to-br from-indigo-50 to-white border border-indigo-100 rounded-2xl p-6 shadow-sm flex items-start gap-4 hover:shadow-md transition-shadow">
-                    <div className="w-12 h-12 rounded-xl bg-indigo-600 text-white flex items-center justify-center shrink-0 shadow-lg shadow-indigo-200">
-                      <svg className="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M3 10h18M7 15h1m4 0h1m-7 4h12a3 3 0 003-3V8a3 3 0 00-3-3H6a3 3 0 00-3 3v8a3 3 0 003 3z" /></svg>
+                  <div className="bg-gradient-to-br from-indigo-50 to-white border border-indigo-100 rounded-2xl p-5 sm:p-6 shadow-sm flex items-start gap-3.5 sm:gap-4 hover:shadow-md transition-shadow overflow-hidden min-w-0">
+                    <div className="w-11 h-11 sm:w-12 sm:h-12 rounded-xl bg-indigo-600 text-white flex items-center justify-center shrink-0 shadow-lg shadow-indigo-200">
+                      <svg className="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M3 10h18M7 15h1m4 0h1m-7 4h12a3 3 0 003-3V8a3 3 0 00-3-3H6a3 3 0 00-3 3v8a3 3 0 003 3z" />
+                      </svg>
                     </div>
-                    <div>
-                      <h3 className="text-sm font-bold text-indigo-900 uppercase tracking-wide mb-1">Total Anggaran</h3>
-                      <p className="text-2xl font-black text-slate-800 mb-1">Rp {totalAnggaran.toLocaleString("id-ID")}</p>
-                      <p className="text-xs text-slate-500 font-medium">Rata-rata Rp {rataRata.toLocaleString("id-ID", { maximumFractionDigits: 0 })} / judul</p>
-                    </div>
-                  </div>
-
-                  <div className="bg-gradient-to-br from-emerald-50 to-white border border-emerald-100 rounded-2xl p-6 shadow-sm flex items-start gap-4 hover:shadow-md transition-shadow">
-                    <div className="w-12 h-12 rounded-xl bg-emerald-500 text-white flex items-center justify-center shrink-0 shadow-lg shadow-emerald-200">
-                      <svg className="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" /></svg>
-                    </div>
-                    <div>
-                      <h3 className="text-sm font-bold text-emerald-900 uppercase tracking-wide mb-1">Total Judul</h3>
-                      <p className="text-2xl font-black text-slate-800 mb-1">{totalJudul}</p>
-                      <p className="text-xs text-slate-500 font-medium">Judul riset terdaftar</p>
+                    <div className="min-w-0 flex-1">
+                      <h3 className="text-xs sm:text-sm font-bold text-indigo-900 uppercase tracking-wide mb-1 break-words">
+                        Total Anggaran
+                      </h3>
+                      <p className="text-base sm:text-xl lg:text-2xl font-black text-slate-800 mb-1 break-words tabular-nums leading-tight">
+                        Rp {totalAnggaran.toLocaleString("id-ID")}
+                      </p>
+                      <p className="text-xs text-slate-500 font-medium break-words tabular-nums">
+                        Rata-rata Rp {rataRata.toLocaleString("id-ID", { maximumFractionDigits: 0 })} / judul
+                      </p>
                     </div>
                   </div>
 
-                  <div className="bg-gradient-to-br from-amber-50 to-white border border-amber-100 rounded-2xl p-6 shadow-sm flex items-start gap-4 hover:shadow-md transition-shadow">
-                    <div className="w-12 h-12 rounded-xl bg-amber-500 text-white flex items-center justify-center shrink-0 shadow-lg shadow-amber-200">
-                      <svg className="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 21V5a2 2 0 00-2-2H7a2 2 0 00-2 2v16m14 0h2m-2 0h-5m-9 0H3m2 0h5M9 7h1m-1 4h1m4-4h1m-1 4h1m-5 10v-5a1 1 0 011-1h2a1 1 0 011 1v5m-4 0h4" /></svg>
+                  <div className="bg-gradient-to-br from-emerald-50 to-white border border-emerald-100 rounded-2xl p-5 sm:p-6 shadow-sm flex items-start gap-3.5 sm:gap-4 hover:shadow-md transition-shadow overflow-hidden min-w-0">
+                    <div className="w-11 h-11 sm:w-12 sm:h-12 rounded-xl bg-emerald-500 text-white flex items-center justify-center shrink-0 shadow-lg shadow-emerald-200">
+                      <svg className="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" />
+                      </svg>
                     </div>
-                    <div>
-                      <h3 className="text-sm font-bold text-amber-900 uppercase tracking-wide mb-1">Perguruan Tinggi</h3>
-                      <p className="text-2xl font-black text-slate-800 mb-1">{uniqueInstitusi}</p>
-                      <p className="text-xs text-slate-500 font-medium">Institusi mitra unik</p>
+                    <div className="min-w-0 flex-1">
+                      <h3 className="text-xs sm:text-sm font-bold text-emerald-900 uppercase tracking-wide mb-1 break-words">
+                        Total Judul
+                      </h3>
+                      <p className="text-lg sm:text-2xl font-black text-slate-800 mb-1 tabular-nums">
+                        {totalJudul}
+                      </p>
+                      <p className="text-xs text-slate-500 font-medium">
+                        Judul riset terdaftar
+                      </p>
+                    </div>
+                  </div>
+
+                  <div className="bg-gradient-to-br from-amber-50 to-white border border-amber-100 rounded-2xl p-5 sm:p-6 shadow-sm flex items-start gap-3.5 sm:gap-4 hover:shadow-md transition-shadow overflow-hidden min-w-0">
+                    <div className="w-11 h-11 sm:w-12 sm:h-12 rounded-xl bg-amber-500 text-white flex items-center justify-center shrink-0 shadow-lg shadow-amber-200">
+                      <svg className="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 21V5a2 2 0 00-2-2H7a2 2 0 00-2 2v16m14 0h2m-2 0h-5m-9 0H3m2 0h5M9 7h1m-1 4h1m4-4h1m-1 4h1m-5 10v-5a1 1 0 011-1h2a1 1 0 011 1v5m-4 0h4" />
+                      </svg>
+                    </div>
+                    <div className="min-w-0 flex-1">
+                      <h3 className="text-xs sm:text-sm font-bold text-amber-900 uppercase tracking-wide mb-1 break-words">
+                        Perguruan Tinggi
+                      </h3>
+                      <p className="text-lg sm:text-2xl font-black text-slate-800 mb-1 tabular-nums">
+                        {uniqueInstitusi}
+                      </p>
+                      <p className="text-xs text-slate-500 font-medium">
+                        Institusi mitra unik
+                      </p>
                     </div>
                   </div>
                 </div>
@@ -919,8 +1279,144 @@ export default function RikubPage() {
                 </div>
               )}
 
+             {/* ================= TAB AI AGENT ================= */}
+              {activeTab === "ai" && (
+                <div className="space-y-6 animate-in fade-in duration-300">
+                
+                  {/* Header AI Agent */}
+                  <div className="bg-gradient-to-r from-indigo-900 to-indigo-700 rounded-2xl p-6 text-white shadow-md relative overflow-hidden">
+                    <div className="absolute -top-10 -right-10 w-40 h-40 bg-white/10 rounded-full blur-2xl pointer-events-none"></div>
+                    <div className="relative z-10">
+                      <div className="flex items-center gap-3 mb-2">
+                        <div className="w-10 h-10 rounded-xl bg-white/20 flex items-center justify-center backdrop-blur-sm">
+                          <svg className="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9.663 17h4.673M12 3v1m6.364 1.636l-.707.707M21 12h-1M4 12H3m3.343-5.657l-.707-.707m2.828 9.9a5 5 0 117.072 0l-.548.547A3.374 3.374 0 0014 18.469V19a2 2 0 11-4 0v-.531c0-.895-.356-1.754-.988-2.386l-.548-.547z" /></svg>
+                        </div>
+                        <h3 className="text-xl font-bold">Asisten RIKUB (ASKUB)</h3>
+                      </div>
+                      <p className="text-indigo-100 text-sm max-w-lg">
+                        Tanyakan apa saja tentang data riset RIKUB. Contoh: "ITB tahun 2025", "Bidang Kesehatan", atau "Universitas Indonesia".
+                      </p>
+                    </div>
+                  </div>
+
+                  {/* Search Bar & Chips */}
+                  <div className="bg-white border border-slate-200 rounded-2xl p-6 shadow-sm">
+                    <form onSubmit={handleAiSearch}>
+                    <label className="block text-sm font-bold text-slate-700 mb-2">Apa yang ingin Anda cari?</label>
+                      <div className="flex flex-col sm:flex-row gap-3">
+                        <div className="relative flex-1">
+                          <div className="absolute inset-y-0 left-0 pl-4 flex items-center pointer-events-none">
+                            <svg className="w-5 h-5 text-slate-400" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z" /></svg>
+                          </div>
+                          <input
+                            type="text"
+                            value={aiQuery}
+                            onChange={(e) => setAiQuery(e.target.value)}
+                            placeholder="Contoh: ITB tahun 2025 atau Bidang Kesehatan..."
+                            className="w-full pl-11 pr-4 py-3 rounded-xl border border-slate-300 focus:ring-2 focus:ring-indigo-500 outline-none text-slate-800"
+                          />
+                        </div>
+                        <button
+                          type="submit"
+                          disabled={isAiSearching || !aiQuery.trim()}
+                          className="bg-indigo-600 hover:bg-indigo-700 text-white px-6 py-3 rounded-xl font-bold transition-colors disabled:bg-indigo-400 cursor-pointer whitespace-nowrap flex items-center justify-center gap-2"
+                        >
+                          {isAiSearching ? (
+                            <div className="w-5 h-5 border-2 border-white/30 border-t-white rounded-full animate-spin"></div>
+                          ) : (
+                            <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M13 5l7 7-7 7M5 5l7 7-7 7" /></svg>
+                          )}
+                          Cari
+                        </button>
+                      </div>
+                    </form>
+
+                    {/* Chips Contoh Pertanyaan */}
+                    <div className="mt-6">
+                      <p className="text-xs font-bold text-slate-400 uppercase tracking-wider mb-3">💡 Contoh Pertanyaan (klik untuk mengisi)</p>
+                      <div className="flex flex-wrap gap-2">
+                        {[ "Semua Data", "ITB tahun 2025", "Universitas Indonesia", "Bidang Kesehatan", "Jawa Barat", "PTN Energi"].map((chip, idx) => (
+                          <button
+                            key={idx}
+                            onClick={() => setAiQuery(chip)}
+                            className="bg-slate-100 hover:bg-indigo-50 hover:text-indigo-700 text-slate-600 px-3 py-1.5 rounded-full text-sm font-medium transition-colors cursor-pointer border border-slate-200"
+                          >
+                            {chip}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Area Hasil Pencarian */}
+                  {(aiSummary || aiResult) && (
+                    <div className="bg-white border border-slate-200 rounded-2xl p-6 shadow-sm animate-in slide-in-from-bottom-4 duration-300">
+                      <div className="flex items-center gap-2 mb-4">
+                        <div className="w-2 h-6 bg-emerald-500 rounded-full"></div>
+                        <h3 className="font-bold text-slate-800">Hasil Pencarian Asisten RIKUB</h3>
+                      </div>
+
+                      {/* Ringkasan */}
+                      <div className="bg-emerald-50 border border-emerald-100 p-4 rounded-xl mb-6">
+                        <p className="text-sm text-emerald-800 font-medium whitespace-pre-line">{aiSummary}</p>
+                      </div>
+
+                      {/* Tabel Data */}
+                      {aiResult && aiResult.length > 0 && (
+                        <div className="overflow-x-auto rounded-xl border border-slate-200">
+                          <table className="w-full text-left border-collapse text-sm">
+                            <thead>
+                              <tr className="bg-slate-50 border-b border-slate-200 text-slate-600">
+                                <th className="px-4 py-3 font-medium w-12 text-center">No</th>
+                                <th className="px-4 py-3 font-medium">Nama Ketua</th>
+                                <th className="px-4 py-3 font-medium">Judul Proposal</th>
+                                <th className="px-4 py-3 font-medium">Institusi</th>
+                                <th className="px-4 py-3 font-medium min-w-[180px]">Bidang Fokus</th>
+                                <th className="px-4 py-3 font-medium text-center">Tahun</th>
+                                <th className="px-4 py-3 font-medium text-right whitespace-nowrap">Dana</th>
+                              </tr>
+                            </thead>
+                            <tbody className="divide-y divide-slate-100">
+                              {aiResult.map((row, idx) => (
+                                <tr key={idx} className="hover:bg-slate-50 transition-colors">
+                                  <td className="px-4 py-3 text-center font-bold text-slate-400">{idx + 1}</td>
+                                  <td className="px-4 py-3 font-bold text-slate-800">{row.nama}</td>
+                                  <td className="px-4 py-3 text-slate-700 text-xs leading-relaxed max-w-[250px]">{row.judul_proposal}</td>
+                                  <td className="px-4 py-3 text-slate-600">{row.nama_institusi_ketua_konsorsium}</td>
+                                  <td className="px-4 py-3 min-w-[180px]">
+                                    <span className={`inline-block px-2.5 py-1 rounded-md text-xs font-semibold border whitespace-nowrap ${getBidangColor(row.bidang_fokus)}`}>
+                                      {row.bidang_fokus}
+                                    </span>
+                                  </td>
+                                  <td className="px-4 py-3 text-center">
+                                    <span className="bg-blue-50 text-blue-700 px-2 py-1 rounded text-xs font-bold">{row.tahun_pendanaan}</span>
+                                  </td>
+                                <td className="px-4 py-3 text-right font-bold text-emerald-600 whitespace-nowrap min-w-[150px]">
+                                  Rp {Number(row.pendanaan).toLocaleString("id-ID")}
+                                </td>
+                                </tr>
+                              ))}
+                            </tbody>
+                          </table>
+                        </div>
+                      )}
+
+                      {/* Jika hasil kosong */}
+                      {aiResult && aiResult.length === 0 && (
+                        <div className="text-center py-8 text-slate-400">
+                          <svg className="w-12 h-12 mx-auto mb-2 text-slate-300" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9.172 16.172a4 4 0 015.656 0M9 10h.01M15 10h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z" /></svg>
+                          <p>Tidak ada data yang ditemukan.</p>
+                        </div>
+                      )}
+                    </div>
+                  )}
+
+                </div>
+              )}
+
             </div>
           )}
+        </div>
         </section>
 
       </main>
